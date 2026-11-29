@@ -1,0 +1,56 @@
+export type VideoSourceType = 'upload' | 'record' | 'link';
+
+export type VideoCategory =
+  | 'ទាំងអស់'
+  | 'វីដេអូខ្លី'
+  | 'តន្ត្រី'
+  | 'អប់រំ'
+  | 'កម្សាន្ត'
+  | 'បច្ចេកវិទ្យា'
+  | 'ទេសចរណ៍';
+
+export interface VideoComment {
+  id: string;
+  authorName: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface VideoPost {
+  id: string;
+  title: string;
+  description: string;
+  category: Exclude<VideoCategory, 'ទាំងអស់'>;
+  authorName: string;
+  sourceType: VideoSourceType;
+  videoUrl: string;
+  embedUrl?: string;
+  embedProvider?: 'youtube' | 'vimeo' | 'google_drive' | 'x' | 'direct';
+  thumbnailUrl?: string;
+  mimeType?: string;
+  fileSize?: number;
+  durationSeconds?: number;
+  views: number;
+  likes: number;
+  likedBy: string[];
+  comments: VideoComment[];
+  createdAt: string;
+  updatedAt: string;
+  isOwner?: boolean;
+}
+
+export interface LocalVaultEntry {
+  id: string;
+  title: string;
+  description: string;
+  category: Exclude<VideoCategory, 'ទាំងអស់'>;
+  authorName: string;
+  sourceType: 'upload' | 'record';
+  durationSeconds?: number;
+  mimeType: string;
+  fileSize: number;
+  videoBlob: Blob;
+  thumbnailBlob?: Blob;
+  createdAt: string;
+  creatorToken: string;
+}

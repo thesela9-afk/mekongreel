@@ -1,0 +1,6 @@
+{
+  "name": "MekongReel — គេហទំព័របង្ហោះវីដេអូ",
+  "description": "គេហទំព័រសម្រាប់បង្ហោះ ថត និងរក្សាទុកវីដេអូដោយមិនបាត់បង់ ជាមួយការទស្សនា ចូលចិត្ត និងបញ្ចេញមតិ។",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

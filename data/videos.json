@@ -1,0 +1,50 @@
+{
+  "videos": [
+    {
+      "id": "80fc3a9e-e3cd-48e9-8f70-9eb6e3947956",
+      "title": "ASMR",
+      "description": "",
+      "category": "កម្សាន្ត",
+      "authorName": "rothp hone",
+      "sourceType": "link",
+      "videoUrl": "https://video.twimg.com/amplify_video/2126622982718320640/vid/avc1/852x480/KDzMSBp86cjlRvOA.mp4?tag=14",
+      "embedProvider": "direct",
+      "embedUrl": "https://platform.twitter.com/embed/Tweet.html?id=2126623152629485769&dnt=true",
+      "thumbnailUrl": "https://pbs.twimg.com/amplify_video_thumb/2126622982718320640/img/ciMi4a6sL0cKKqCl.jpg",
+      "durationSeconds": 164,
+      "views": 1,
+      "likes": 1,
+      "likedBy": [
+        "18be0c65-ed72-48d8-b758-9e2091b841e8"
+      ],
+      "comments": [],
+      "ownerTokenHash": "e94519801fd34f4ebb5a42d32ef7ce9d607036e8b88532f950539dc3d08a5cff",
+      "createdAt": "2026-11-28T16:48:29.296Z",
+      "updatedAt": "2026-11-28T16:48:29.296Z"
+    },
+    {
+      "id": "d7a70f1e-c83d-4df0-8291-395231ac6ca7",
+      "title": "videoplayback",
+      "description": "",
+      "category": "កម្សាន្ត",
+      "authorName": "អ្នកបង្កើតវីដេអូ",
+      "sourceType": "upload",
+      "videoUrl": "/uploads/613a2656-d6c6-4420-bebd-074174a3988d.mp4",
+      "videoFilename": "613a2656-d6c6-4420-bebd-074174a3988d.mp4",
+      "thumbnailUrl": "/uploads/1c349321-c746-42d8-9818-d6a88a005526.jpg",
+      "thumbnailFilename": "1c349321-c746-42d8-9818-d6a88a005526.jpg",
+      "mimeType": "video/mp4",
+      "fileSize": 9542985,
+      "durationSeconds": 177,
+      "views": 2,
+      "likes": 1,
+      "likedBy": [
+        "18be0c65-ed72-48d8-b758-9e2091b841e8"
+      ],
+      "comments": [],
+      "ownerTokenHash": "e94519801fd34f4ebb5a42d32ef7ce9d607036e8b88532f950539dc3d08a5cff",
+      "createdAt": "2026-11-28T16:18:26.335Z",
+      "updatedAt": "2026-11-28T16:18:26.335Z"
+    }
+  ]
+}
