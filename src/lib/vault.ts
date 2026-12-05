@@ -1,11 +1,30 @@
-import { LocalVaultEntry } from '../types';
+import { LocalVaultEntry, UserProfile, VideoPost } from '../types';
+import { downloadHlsStreamToBlob } from './hlsDownloader';
 
-const CREATOR_TOKEN_KEY = 'mekongreel_creator_token';
-const VOTER_ID_KEY = 'mekongreel_voter_id';
-const SAVED_IDS_KEY = 'mekongreel_saved_ids';
-const AUTHOR_NAME_KEY = 'mekongreel_author_name';
+export function is18mhUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return (
+      host === '18mh.net' ||
+      host.endsWith('.18mh.net') ||
+      host === 'dzuxta.cn' ||
+      host.endsWith('.dzuxta.cn')
+    );
+  } catch {
+    return /18mh\.net|dzuxta\.cn/i.test(rawUrl);
+  }
+}
 
-const DB_NAME = 'MekongReelVault';
+const CREATOR_TOKEN_KEY = 'cloudvideo2026_creator_token';
+const VOTER_ID_KEY = 'cloudvideo2026_voter_id';
+const SAVED_IDS_KEY = 'cloudvideo2026_saved_ids';
+const AUTHOR_NAME_KEY = 'cloudvideo2026_author_name';
+const USER_PROFILE_KEY = 'cloudvideo2026_user_profile';
+const FEED_CACHE_KEY = 'cloudvideo2026_feed_cache';
+const USER_DELETED_IDS_KEY = 'cloudvideo2026_user_deleted_ids';
+
+const DB_NAME = 'CloudVideo2026Vault';
 const DB_VERSION = 1;
 const STORE_NAME = 'videos';
 
@@ -35,11 +54,57 @@ export function getVoterId(): string {
 }
 
 export function getSavedAuthorName(): string {
-  return localStorage.getItem(AUTHOR_NAME_KEY) || '';
+  return getUserProfile().displayName || localStorage.getItem(AUTHOR_NAME_KEY) || '';
 }
 
 export function setSavedAuthorName(name: string): void {
-  localStorage.setItem(AUTHOR_NAME_KEY, name.trim());
+  const clean = name.trim().slice(0, 60);
+  localStorage.setItem(AUTHOR_NAME_KEY, clean);
+  const current = getUserProfile();
+  if (current.displayName !== clean) {
+    saveUserProfile({
+      ...current,
+      displayName: clean,
+    });
+  }
+}
+
+export function getUserProfile(): UserProfile {
+  try {
+    const raw = localStorage.getItem(USER_PROFILE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<UserProfile>;
+      return {
+        displayName:
+          typeof parsed.displayName === 'string' ? parsed.displayName.slice(0, 60) : '',
+        avatarUrl:
+          typeof parsed.avatarUrl === 'string' ? parsed.avatarUrl : '',
+        updatedAt:
+          typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return {
+    displayName: localStorage.getItem(AUTHOR_NAME_KEY) || '',
+    avatarUrl: '',
+  };
+}
+
+export function saveUserProfile(profile: UserProfile): UserProfile {
+  const normalized: UserProfile = {
+    displayName: profile.displayName.trim().slice(0, 60),
+    avatarUrl: profile.avatarUrl.trim(),
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    localStorage.setItem(USER_PROFILE_KEY, JSON.stringify(normalized));
+    localStorage.setItem(AUTHOR_NAME_KEY, normalized.displayName);
+  } catch {
+    // Ignore storage quota errors
+  }
+  return normalized;
 }
 
 export function getSavedVideoIds(): string[] {
@@ -111,6 +176,52 @@ export async function getAllLocalVaultEntries(): Promise<LocalVaultEntry[]> {
   }
 }
 
+export async function getAllLocalVaultKeys(): Promise<string[]> {
+  try {
+    const db = await openVaultDb();
+    const keys = await new Promise<string[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).getAllKeys();
+      req.onsuccess = () =>
+        resolve(
+          Array.isArray(req.result)
+            ? req.result.map((k) => String(k))
+            : []
+        );
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return keys;
+  } catch {
+    return [];
+  }
+}
+
+export async function getLocalVaultEntriesByIds(
+  ids: string[]
+): Promise<LocalVaultEntry[]> {
+  if (ids.length === 0) return [];
+  try {
+    const db = await openVaultDb();
+    const results = await Promise.all(
+      ids.map(
+        (id) =>
+          new Promise<LocalVaultEntry | null>((resolve) => {
+            const tx = db.transaction(STORE_NAME, 'readonly');
+            const req = tx.objectStore(STORE_NAME).get(id);
+            req.onsuccess = () =>
+              resolve((req.result as LocalVaultEntry) || null);
+            req.onerror = () => resolve(null);
+          })
+      )
+    );
+    db.close();
+    return results.filter((item): item is LocalVaultEntry => Boolean(item));
+  } catch {
+    return [];
+  }
+}
+
 export async function getLocalVaultEntry(
   id: string
 ): Promise<LocalVaultEntry | null> {
@@ -153,9 +264,11 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   window.setTimeout(() => {
-    document.body.removeChild(anchor);
+    if (anchor.parentNode) {
+      anchor.parentNode.removeChild(anchor);
+    }
     URL.revokeObjectURL(blobUrl);
-  }, 1500);
+  }, 60_000);
 }
 
 const MIME_TO_EXT_MAP: Record<string, string> = {
@@ -207,8 +320,11 @@ function getExtFromMimeOrUrl(mime?: string, url?: string): string {
         /\.(mp4|mov|webm|m4v|ogv|mkv|avi|3gp|mp3|m4a|wav|ogg|aac|flac|jpg|jpeg|png|webp|gif|svg|pdf|zip|rar|7z|apk|doc|docx|xls|xlsx|ppt|pptx|txt|csv)(?:[?#]|$)/
       );
     if (match?.[1]) return `.${match[1]}`;
+    if (/\.m3u8(?:[?#]|$)/i.test(url) || /\/media\/m3u8(?:[/?#]|$)/i.test(url)) {
+      return '.mp4';
+    }
   }
-  if (cleanMime.startsWith('video/')) return '.mp4';
+  if (cleanMime.startsWith('video/') || cleanMime.includes('mpegurl')) return '.mp4';
   if (cleanMime.startsWith('audio/')) return '.mp3';
   if (cleanMime.startsWith('image/')) return '.jpg';
   return '';
@@ -234,7 +350,15 @@ async function readResponseAsBlobWithProgress(
 ): Promise<Blob> {
   const totalBytes = Number(res.headers.get('content-length') || 0);
   if (!res.body) {
-    return await res.blob();
+    const blob = await res.blob();
+    if (blob.size === 0) {
+      throw new Error('ឯកសារទទេ ឬមិនអាចទាញយកបានទេ។');
+    }
+    if (totalBytes > 0 && blob.size < totalBytes) {
+      throw new Error('ការទាញយកឯកសារមិនទាន់ពេញលេញ (ទំហំមិនគ្រប់)។');
+    }
+    if (onProgress) onProgress(100);
+    return blob;
   }
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -250,6 +374,12 @@ async function readResponseAsBlobWithProgress(
         onProgress(Math.min(99, Math.round((loaded / totalBytes) * 100)));
       }
     }
+  }
+  if (loaded === 0) {
+    throw new Error('ឯកសារទទេ ឬមិនអាចទាញយកបានទេ។');
+  }
+  if (totalBytes > 0 && loaded < totalBytes) {
+    throw new Error('ការទាញយកឯកសារមិនទាន់ពេញលេញ (ទំហំមិនគ្រប់)។');
   }
   if (onProgress) onProgress(100);
   const mime = res.headers.get('content-type') || 'video/mp4';
@@ -268,17 +398,29 @@ export async function downloadVideoWithProgress(options: {
   videoId?: string;
   sourceType?: 'upload' | 'record' | 'link';
   externalUrl?: string;
+  sourcePageUrl?: string;
+  refererUrl?: string;
+  preferredIndex?: number;
   title?: string;
   mimeType?: string;
   onProgress?: (percent: number) => void;
 }): Promise<void> {
-  const { videoId, sourceType, externalUrl, title, mimeType, onProgress } =
-    options;
+  const {
+    videoId,
+    sourceType,
+    externalUrl,
+    sourcePageUrl,
+    refererUrl,
+    preferredIndex = 0,
+    title,
+    mimeType,
+    onProgress,
+  } = options;
   const cleanBase =
-    (title || 'mekongreel-video')
+    (title || 'cloud-video-2026-video')
       .replace(/[^\w\u1780-\u17ff .-]+/g, ' ')
       .trim()
-      .slice(0, 60) || 'mekongreel-video';
+      .slice(0, 60) || 'cloud-video-2026-video';
 
   // 1. Uploaded or Recorded video stored on server (with IndexedDB backup fallback)
   if (videoId && sourceType !== 'link') {
@@ -315,59 +457,324 @@ export async function downloadVideoWithProgress(options: {
     );
   }
 
-  // 2. External Link (MP4, MOV, WebM, Google Drive, Vimeo, etc.)
-  if (!externalUrl) {
+  // 2. External Link (18mh.net, SpankBang, MP4, M3U8, TikTok, X, Google Drive, Vimeo, etc.)
+  const primaryInputUrl = sourcePageUrl || externalUrl;
+  if (!primaryInputUrl) {
     throw new VideoDownloadError('មិនមានតំណភ្ជាប់វីដេអូសម្រាប់ទាញយកទេ។');
   }
 
-  const proxyUrl = `/api/download?url=${encodeURIComponent(externalUrl)}&name=${encodeURIComponent(cleanBase)}`;
+  const effectiveTargetUrl = externalUrl || primaryInputUrl;
+  const is18mhLink =
+    is18mhUrl(primaryInputUrl) || is18mhUrl(effectiveTargetUrl);
+  const effectiveReferer =
+    refererUrl || (is18mhLink ? 'https://18mh.net/' : undefined);
+  const isM3u8Url =
+    /\.m3u8(?:[?#]|$)/i.test(effectiveTargetUrl) ||
+    /\/media\/m3u8(?:[/?#]|$)/i.test(effectiveTargetUrl);
+
   let serverErrorMessage = '';
   let fallbackUrl: string | undefined;
 
-  try {
-    const res = await fetch(proxyUrl);
-    if (res.ok) {
-      const blob = await readResponseAsBlobWithProgress(res, onProgress);
-      const dispName = parseFilenameFromDisposition(
-        res.headers.get('content-disposition')
-      );
-      const ext = getExtFromMimeOrUrl(
-        res.headers.get('content-type') || mimeType,
-        externalUrl
-      );
-      triggerBlobDownload(blob, dispName || `${cleanBase}${ext}`);
-      return;
-    }
-
+  // 2a. On Web (with Express server), prefer async HLS job prepare/poll for 18mh.net or M3U8 streams
+  //     to avoid reverse-proxy request timeouts and get real remux progress (up to 1GB).
+  if (!isRunningInAndroidApk() && (is18mhLink || isM3u8Url)) {
     try {
-      const errData = (await res.json()) as {
-        error?: string;
-        fallbackUrl?: string;
-      };
-      serverErrorMessage = errData.error || '';
-      fallbackUrl = errData.fallbackUrl;
+      if (onProgress) onProgress(4);
+      const prepRes = await fetch('/api/download/prepare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: sourcePageUrl || effectiveTargetUrl,
+          name: cleanBase,
+          referer: effectiveReferer,
+          index: preferredIndex,
+        }),
+      });
+      if (prepRes.ok) {
+        const prepData = (await prepRes.json()) as {
+          ok?: boolean;
+          mode?: 'job' | 'direct';
+          jobId?: string;
+          downloadUrl?: string;
+          filename?: string;
+          error?: string;
+        };
+
+        if (prepData.mode === 'direct' && prepData.downloadUrl) {
+          const fileRes = await fetch(prepData.downloadUrl);
+          if (fileRes.ok) {
+            const blob = await readResponseAsBlobWithProgress(fileRes, onProgress);
+            const dispName = parseFilenameFromDisposition(
+              fileRes.headers.get('content-disposition')
+            );
+            const ext = getExtFromMimeOrUrl(
+              fileRes.headers.get('content-type') || mimeType,
+              effectiveTargetUrl
+            );
+            triggerBlobDownload(blob, dispName || `${cleanBase}${ext}`);
+            return;
+          }
+        } else if (prepData.mode === 'job' && prepData.jobId) {
+          let readyDownloadUrl: string | undefined;
+          let readyFilename = prepData.filename || `${cleanBase}.mp4`;
+          for (let poll = 0; poll < 600; poll++) {
+            await new Promise((r) => window.setTimeout(r, 700));
+            const stRes = await fetch(
+              `/api/download/status/${encodeURIComponent(prepData.jobId)}`
+            );
+            if (!stRes.ok) break;
+            const stData = (await stRes.json()) as {
+              status?: 'processing' | 'ready' | 'error';
+              progress?: number;
+              filename?: string;
+              error?: string;
+              downloadUrl?: string;
+            };
+            if (typeof stData.progress === 'number' && onProgress) {
+              const mapped = Math.min(88, Math.max(5, Math.round(stData.progress * 0.85)));
+              onProgress(mapped);
+            }
+            if (stData.status === 'ready' && stData.downloadUrl) {
+              readyDownloadUrl = stData.downloadUrl;
+              if (stData.filename) readyFilename = stData.filename;
+              break;
+            }
+            if (stData.status === 'error') {
+              serverErrorMessage = stData.error || '';
+              break;
+            }
+          }
+
+          if (readyDownloadUrl) {
+            const fileRes = await fetch(readyDownloadUrl);
+            if (fileRes.ok) {
+              const blob = await readResponseAsBlobWithProgress(fileRes, (pct) => {
+                if (onProgress) onProgress(Math.min(100, 88 + Math.round(pct * 0.12)));
+              });
+              triggerBlobDownload(blob, readyFilename);
+              return;
+            }
+          }
+        }
+      } else {
+        try {
+          const errJson = (await prepRes.json()) as { error?: string };
+          if (errJson.error) serverErrorMessage = errJson.error;
+        } catch {
+          // Ignore
+        }
+      }
     } catch {
-      // Ignore JSON parse error
+      // Fall through to client-side HLS / proxy fallback
     }
-  } catch {
-    // Network error on proxy; try direct browser CORS fetch below for direct media
   }
 
-  // Fallback: try direct browser fetch in case CDN allows browser CORS while blocking datacenter IPs
-  const parsedInfo = parseVideoLinkInfo(externalUrl);
-  if (parsedInfo.provider === 'direct') {
+  // 2b. Client-side HLS Segment Downloader & MP4 Remuxer (works in Standalone Android APK AND as Web fallback!)
+  if (is18mhLink || isM3u8Url) {
     try {
-      const directRes = await fetch(externalUrl);
+      let targetStreamUrl = effectiveTargetUrl;
+      let streamIsHls = isM3u8Url;
+      let streamReferer = effectiveReferer;
+      let inspectedTitle = cleanBase;
+
+      if (!streamIsHls || (sourcePageUrl && !isRunningInAndroidApk())) {
+        const inspectUrl = sourcePageUrl || effectiveTargetUrl;
+        const inspectRes = await fetch(
+          `/api/links/inspect?url=${encodeURIComponent(inspectUrl)}`
+        );
+        if (inspectRes.ok) {
+          const inspected = (await inspectRes.json()) as UniversalLinkInspectResponse;
+          const chosen =
+            inspected.videos?.[preferredIndex] || inspected.videos?.[0];
+          if (chosen?.url) {
+            targetStreamUrl = chosen.url;
+            streamIsHls =
+              Boolean(chosen.isHls) ||
+              /\.m3u8(?:[?#]|$)/i.test(chosen.url) ||
+              /\/media\/m3u8(?:[/?#]|$)/i.test(chosen.url);
+            streamReferer = chosen.refererUrl || inspected.refererUrl || streamReferer;
+          } else if (inspected.directDownloadUrl) {
+            targetStreamUrl = inspected.directDownloadUrl;
+            streamIsHls =
+              /\.m3u8(?:[?#]|$)/i.test(inspected.directDownloadUrl) ||
+              /\/media\/m3u8(?:[/?#]|$)/i.test(inspected.directDownloadUrl);
+            streamReferer = inspected.refererUrl || streamReferer;
+          }
+          if (inspected.title && !title) {
+            inspectedTitle =
+              inspected.title
+                .replace(/[^\w\u1780-\u17ff .-]+/g, ' ')
+                .trim()
+                .slice(0, 60) || cleanBase;
+          }
+        }
+      }
+
+      if (streamIsHls) {
+        const hlsResult = await downloadHlsStreamToBlob({
+          m3u8Url: targetStreamUrl,
+          refererUrl: streamReferer || 'https://18mh.net/',
+          onProgress,
+        });
+        triggerBlobDownload(hlsResult.blob, `${inspectedTitle}${hlsResult.ext}`);
+        return;
+      }
+
+      if (isRunningInAndroidApk() && targetStreamUrl) {
+        const mediaProxyUrl = `/api/media-proxy?url=${encodeURIComponent(targetStreamUrl)}${
+          streamReferer ? `&referer=${encodeURIComponent(streamReferer)}` : ''
+        }`;
+        const directMediaRes = await fetch(mediaProxyUrl);
+        if (directMediaRes.ok) {
+          const ctype = (
+            directMediaRes.headers.get('content-type') || ''
+          ).toLowerCase();
+          if (!ctype.includes('text/html')) {
+            const blob = await readResponseAsBlobWithProgress(
+              directMediaRes,
+              onProgress
+            );
+            const ext = getExtFromMimeOrUrl(ctype, targetStreamUrl);
+            triggerBlobDownload(blob, `${inspectedTitle}${ext}`);
+            return;
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message) {
+        serverErrorMessage = serverErrorMessage || err.message;
+      }
+    }
+  }
+
+  // 2c. Standard direct proxy download via /api/download (Web) or /api/links/inspect + /api/media-proxy (APK)
+  const refererParam = effectiveReferer
+    ? `&referer=${encodeURIComponent(effectiveReferer)}`
+    : '';
+  const indexParam = preferredIndex > 0 ? `&index=${preferredIndex}` : '';
+  const proxyUrl = `/api/download?url=${encodeURIComponent(effectiveTargetUrl)}&name=${encodeURIComponent(cleanBase)}${refererParam}${indexParam}`;
+
+  if (isRunningInAndroidApk()) {
+    try {
+      let apkTargetUrl = effectiveTargetUrl;
+      let apkReferer = effectiveReferer;
+      let apkIsHls = isM3u8Url;
+      let apkTitle = cleanBase;
+
+      const parsedForApk = parseVideoLinkInfo(sourcePageUrl || effectiveTargetUrl);
+      const looksDirectAsset =
+        parsedForApk.provider === 'direct' &&
+        /\.(mp4|mov|webm|m4v|ogv|mkv|avi|3gp|mp3|m4a|wav|ogg|aac|flac|jpg|jpeg|png|webp|gif|pdf|zip|rar|7z|apk)(?:[?#]|$)/i.test(
+          apkTargetUrl
+        );
+
+      if (!looksDirectAsset && !apkIsHls) {
+        const inspectUrl = sourcePageUrl || effectiveTargetUrl;
+        const inspectRes = await fetch(
+          `/api/links/inspect?url=${encodeURIComponent(inspectUrl)}&index=${preferredIndex}`
+        );
+        if (inspectRes.ok) {
+          const inspected = (await inspectRes.json()) as UniversalLinkInspectResponse;
+          const chosen =
+            inspected.videos?.[preferredIndex] || inspected.videos?.[0];
+          if (chosen?.url) {
+            apkTargetUrl = chosen.url;
+            apkIsHls =
+              Boolean(chosen.isHls) ||
+              /\.m3u8(?:[?#]|$)/i.test(chosen.url) ||
+              /\/media\/m3u8(?:[/?#]|$)/i.test(chosen.url);
+            apkReferer = chosen.refererUrl || inspected.refererUrl || apkReferer;
+          } else if (inspected.directDownloadUrl) {
+            apkTargetUrl = inspected.directDownloadUrl;
+            apkIsHls =
+              /\.m3u8(?:[?#]|$)/i.test(inspected.directDownloadUrl) ||
+              /\/media\/m3u8(?:[/?#]|$)/i.test(inspected.directDownloadUrl);
+            apkReferer = inspected.refererUrl || apkReferer;
+          }
+          if (inspected.title && !title) {
+            apkTitle =
+              inspected.title
+                .replace(/[^\w\u1780-\u17ff .-]+/g, ' ')
+                .trim()
+                .slice(0, 60) || cleanBase;
+          }
+        }
+      }
+
+      if (apkIsHls) {
+        const hlsResult = await downloadHlsStreamToBlob({
+          m3u8Url: apkTargetUrl,
+          refererUrl: apkReferer,
+          onProgress,
+        });
+        triggerBlobDownload(hlsResult.blob, `${apkTitle}${hlsResult.ext}`);
+        return;
+      }
+
+      const apkProxyUrl = `/api/media-proxy?url=${encodeURIComponent(apkTargetUrl)}${
+        apkReferer ? `&referer=${encodeURIComponent(apkReferer)}` : ''
+      }`;
+      const apkRes = await fetch(apkProxyUrl);
+      if (apkRes.ok) {
+        const ctype = (apkRes.headers.get('content-type') || '').toLowerCase();
+        if (!ctype.includes('text/html')) {
+          const blob = await readResponseAsBlobWithProgress(apkRes, onProgress);
+          const ext = getExtFromMimeOrUrl(ctype || mimeType, apkTargetUrl);
+          triggerBlobDownload(blob, `${apkTitle}${ext}`);
+          return;
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message) {
+        serverErrorMessage = serverErrorMessage || err.message;
+      }
+    }
+  } else {
+    try {
+      const res = await fetch(proxyUrl);
+      if (res.ok) {
+        const blob = await readResponseAsBlobWithProgress(res, onProgress);
+        const dispName = parseFilenameFromDisposition(
+          res.headers.get('content-disposition')
+        );
+        const ext = getExtFromMimeOrUrl(
+          res.headers.get('content-type') || mimeType,
+          effectiveTargetUrl
+        );
+        triggerBlobDownload(blob, dispName || `${cleanBase}${ext}`);
+        return;
+      }
+
+      try {
+        const errData = (await res.json()) as {
+          error?: string;
+          fallbackUrl?: string;
+        };
+        serverErrorMessage = errData.error || serverErrorMessage;
+        fallbackUrl = errData.fallbackUrl;
+      } catch {
+        // Ignore JSON parse error
+      }
+    } catch {
+      // Network error on proxy; try direct browser CORS fetch below for direct media
+    }
+  }
+
+  // 2d. Direct browser/APK CORS fetch fallback for non-HLS direct assets
+  const parsedInfo = parseVideoLinkInfo(effectiveTargetUrl);
+  if (parsedInfo.provider === 'direct' && !isM3u8Url) {
+    try {
+      const directRes = await fetch(effectiveTargetUrl);
       if (directRes.ok) {
         const ctype = (
           directRes.headers.get('content-type') || ''
         ).toLowerCase();
-        if (!ctype.includes('text/html')) {
+        if (!ctype.includes('text/html') && !ctype.includes('mpegurl')) {
           const blob = await readResponseAsBlobWithProgress(
             directRes,
             onProgress
           );
-          const ext = getExtFromMimeOrUrl(ctype, externalUrl);
+          const ext = getExtFromMimeOrUrl(ctype, effectiveTargetUrl);
           triggerBlobDownload(blob, `${cleanBase}${ext}`);
           return;
         }
@@ -379,8 +786,10 @@ export async function downloadVideoWithProgress(options: {
 
   throw new VideoDownloadError(
     serverErrorMessage ||
-      'មិនអាចទាញយកឯកសារវីដេអូដោយផ្ទាល់ពីតំណនេះបានទេ។ អ្នកអាចសាកល្បងបើកប្រភពដើម។',
-    fallbackUrl || externalUrl
+      (is18mhLink
+        ? 'មិនអាចទាញយកវីដេអូ 18mh.net នេះបានភ្លាមៗទេ។ សូមចុចព្យាយាមម្ដងទៀត។'
+        : 'មិនអាចទាញយកឯកសារវីដេអូដោយផ្ទាល់ពីតំណនេះបានទេ។'),
+    is18mhLink ? undefined : fallbackUrl || effectiveTargetUrl
   );
 }
 
@@ -499,6 +908,11 @@ export interface XResolvedVideoItem {
   durationSeconds?: number;
   width?: number;
   height?: number;
+  quality?: string;
+  label?: string;
+  format?: string;
+  isHls?: boolean;
+  refererUrl?: string;
 }
 
 export interface XResolveResponse {
@@ -518,8 +932,10 @@ export interface UniversalLinkInspectResponse {
   ok: boolean;
   expandedUrl: string;
   providerLabel: string;
+  embedProvider?: 'youtube' | 'vimeo' | 'google_drive' | 'x' | 'spankbang' | 'pornhub' | 'direct';
   mediaType: 'video' | 'audio' | 'image' | 'file' | 'webpage';
   directDownloadUrl?: string;
+  refererUrl?: string;
   embedUrl?: string;
   thumbnailUrl?: string;
   title?: string;
@@ -531,7 +947,7 @@ export interface UniversalLinkInspectResponse {
 
 export interface ParsedVideoLinkInfo {
   valid: boolean;
-  provider: 'youtube' | 'vimeo' | 'google_drive' | 'x' | 'direct';
+  provider: 'youtube' | 'vimeo' | 'google_drive' | 'x' | 'spankbang' | 'pornhub' | 'direct';
   label: string;
   embedUrl?: string;
   thumbnailUrl?: string;
@@ -551,6 +967,49 @@ export function parseVideoLinkInfo(rawUrl: string): ParsedVideoLinkInfo {
       return { valid: false, provider: 'direct', label: '' };
     }
     const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+
+    // Pornhub (view_video.php?viewkey=..., /embed/..., /shorties/..., regional subdomains)
+    if (
+      host === 'pornhub.com' ||
+      host.endsWith('.pornhub.com') ||
+      host === 'pornhubpremium.com' ||
+      host === 'pornhub.org' ||
+      host.endsWith('.pornhub.org')
+    ) {
+      const viewkey =
+        parsed.searchParams.get('viewkey') ||
+        parsed.pathname.match(/^\/embed\/([a-zA-Z0-9_-]{5,40})/i)?.[1];
+      return {
+        valid: true,
+        provider: 'pornhub',
+        label: 'Pornhub',
+        embedUrl:
+          viewkey && /^[a-zA-Z0-9_-]{5,40}$/.test(viewkey)
+            ? `https://www.pornhub.com/embed/${viewkey}`
+            : undefined,
+      };
+    }
+
+    // SpankBang (standard video, embed, playlist, short link, mobile & regional subdomains)
+    if (
+      host === 'spankbang.com' ||
+      host.endsWith('.spankbang.com') ||
+      host === 'spank.bang'
+    ) {
+      const videoMatch = parsed.pathname.match(/^\/([a-zA-Z0-9]+)\/(?:video|embed)(?:\/|$)/i);
+      const playlistMatch = parsed.pathname.match(/^\/([a-zA-Z0-9]+)-[a-zA-Z0-9]+\/playlist(?:\/|$)/i);
+      const shortMatch = parsed.pathname.match(/^\/s\/([a-zA-Z0-9]+)(?:\/|$)/i);
+      const videoId = videoMatch?.[1] || playlistMatch?.[1] || shortMatch?.[1];
+      return {
+        valid: true,
+        provider: 'spankbang',
+        label: 'SpankBang',
+        embedUrl:
+          videoId && !shortMatch
+            ? `https://spankbang.com/${videoId}/embed/`
+            : undefined,
+      };
+    }
 
     // YouTube
     if (
@@ -577,7 +1036,7 @@ export function parseVideoLinkInfo(rawUrl: string): ParsedVideoLinkInfo {
           valid: true,
           provider: 'youtube',
           label: 'YouTube',
-          embedUrl: `https://www.youtube.com/embed/${id}`,
+          embedUrl: `https://www.youtube.com/embed/${id}?playsinline=1&rel=0`,
           thumbnailUrl: `https://img.youtube.com/vi/${id}/hqdefault.jpg`,
         };
       }
@@ -682,11 +1141,11 @@ export function parseVideoLinkInfo(rawUrl: string): ParsedVideoLinkInfo {
       }
     }
 
-    // Cloud storage, social video, or direct file extensions (all link types)
+    // Cloud storage, social video, HLS, or direct file extensions (all link types)
     const extMatch = parsed.pathname
       .toLowerCase()
       .match(
-        /\.(mp4|mov|webm|m4v|ogv|mkv|avi|3gp|mp3|m4a|wav|ogg|aac|flac|jpg|jpeg|png|webp|gif|svg|pdf|zip|rar|7z|apk|doc|docx|xls|xlsx|ppt|pptx|txt|csv)$/
+        /\.(mp4|mov|webm|m4v|ogv|mkv|avi|3gp|m3u8|mp3|m4a|wav|ogg|aac|flac|jpg|jpeg|png|webp|gif|gifv|svg|pdf|zip|rar|7z|apk|doc|docx|xls|xlsx|ppt|pptx|txt|csv)$/
       );
     const ext = extMatch?.[1]?.toUpperCase();
     const isGoogleHost =
@@ -697,14 +1156,34 @@ export function parseVideoLinkInfo(rawUrl: string): ParsedVideoLinkInfo {
 
     let friendlyLabel = ext ? `ឯកសារ ${ext}` : 'តំណភ្ជាប់ផ្ទាល់';
     if (isXVideoCdn) friendlyLabel = 'Twitter / X MP4';
+    else if (
+      host === '18mh.net' ||
+      host.endsWith('.18mh.net') ||
+      host === 'dzuxta.cn' ||
+      host.endsWith('.dzuxta.cn')
+    ) {
+      friendlyLabel = parsed.pathname.includes('/media/m3u8')
+        ? '18mh.net (HLS → MP4)'
+        : '18mh.net';
+    } else if (host.endsWith('sb-cd.com') || host.endsWith('sb-cdn.com')) friendlyLabel = 'SpankBang CDN';
+    else if (host.endsWith('phncdn.com')) friendlyLabel = 'Pornhub CDN';
     else if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) friendlyLabel = 'TikTok';
+    else if (host === 'facebook.com' || host.endsWith('.facebook.com') || host === 'fb.watch') friendlyLabel = 'Facebook';
+    else if (host === 'instagram.com' || host.endsWith('.instagram.com') || host === 'instagr.am') friendlyLabel = 'Instagram';
+    else if (host === 'threads.net' || host.endsWith('.threads.net')) friendlyLabel = 'Threads';
+    else if (host === 'dailymotion.com' || host.endsWith('.dailymotion.com') || host === 'dai.ly') friendlyLabel = 'Dailymotion';
+    else if (host === 'pornhub.com' || host.endsWith('.pornhub.com')) friendlyLabel = 'Pornhub';
+    else if (host === 'xvideos.com' || host.endsWith('.xvideos.com') || host === 'xnxx.com' || host.endsWith('.xnxx.com')) friendlyLabel = host.includes('xnxx') ? 'XNXX' : 'XVideos';
     else if (host === 'reddit.com' || host.endsWith('.reddit.com') || host === 'redd.it') friendlyLabel = 'Reddit';
     else if (host === 'dropbox.com' || host.endsWith('.dropbox.com')) friendlyLabel = 'Dropbox';
     else if (host === 'mediafire.com' || host.endsWith('.mediafire.com')) friendlyLabel = 'MediaFire';
+    else if (host === 'pixeldrain.com') friendlyLabel = 'Pixeldrain';
     else if (host === 'streamable.com') friendlyLabel = 'Streamable';
+    else if (host === 'imgur.com' || host.endsWith('.imgur.com')) friendlyLabel = 'Imgur';
     else if (host === 'github.com' || host === 'raw.githubusercontent.com') friendlyLabel = 'GitHub File';
     else if (isGoogleHost) friendlyLabel = ext ? `Google ${ext}` : 'Google File';
-    else if (ext && ['MP4', 'MOV', 'WEBM', 'M4V', 'OGV', 'MKV', 'AVI', '3GP'].includes(ext)) {
+    else if (ext === 'M3U8' || parsed.pathname.includes('/media/m3u8')) friendlyLabel = 'HLS Stream (M3U8 → MP4)';
+    else if (ext && ['MP4', 'MOV', 'WEBM', 'M4V', 'OGV', 'MKV', 'AVI', '3GP', 'GIFV'].includes(ext)) {
       friendlyLabel = `វីដេអូ ${ext}`;
     } else if (ext && ['MP3', 'M4A', 'WAV', 'OGG', 'AAC', 'FLAC'].includes(ext)) {
       friendlyLabel = `សំឡេង ${ext}`;
@@ -741,12 +1220,31 @@ export function formatFileSize(bytes?: number): string {
   if (bytes < 1024 * 1024) {
     return `${(bytes / 1024).toFixed(0)} KB`;
   }
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function formatRelativeTimeKhmer(isoDate: string): string {
+export function formatRelativeTimeKhmer(
+  isoDate: string,
+  lang: 'km' | 'en' = 'km'
+): string {
   const diffMs = Date.now() - new Date(isoDate).getTime();
   const diffMins = Math.max(0, Math.floor(diffMs / 60000));
+  if (lang === 'en') {
+    if (diffMins < 1) return 'Just now';
+    if (diffMins < 60) return `${diffMins}m ago`;
+    const diffHours = Math.floor(diffMins / 60);
+    if (diffHours < 24) return `${diffHours}h ago`;
+    const diffDays = Math.floor(diffHours / 24);
+    if (diffDays < 30) return `${diffDays}d ago`;
+    return new Date(isoDate).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  }
   if (diffMins < 1) return 'ទើបបង្ហោះ';
   if (diffMins < 60) return `${diffMins} នាទីមុន`;
   const diffHours = Math.floor(diffMins / 60);
@@ -760,8 +1258,22 @@ export function formatRelativeTimeKhmer(isoDate: string): string {
   });
 }
 
+export function isRunningInAndroidApk(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (navigator.userAgent.includes('CloudVideo2026APK')) return true;
+  return Boolean(
+    (window as unknown as { CloudVideo2026Android?: { isNativeApk?: () => boolean } })
+      .CloudVideo2026Android?.isNativeApk?.()
+  );
+}
+
+export function getPublicAppOrigin(): string {
+  if (typeof window === 'undefined') return '';
+  return window.location.origin;
+}
+
 export function getVideoShareUrl(videoId: string): string {
-  return `${window.location.origin}/?v=${encodeURIComponent(videoId)}`;
+  return `${getPublicAppOrigin()}/?v=${encodeURIComponent(videoId)}`;
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -801,7 +1313,7 @@ export interface WatchProgressEntry {
   updatedAt: number;
 }
 
-const WATCH_PROGRESS_KEY = 'mekongreel_watch_progress';
+const WATCH_PROGRESS_KEY = 'cloudvideo2026_watch_progress';
 const MAX_WATCH_PROGRESS_ENTRIES = 200;
 
 function readWatchProgressStore(): Record<string, WatchProgressEntry> {
@@ -906,7 +1418,7 @@ export interface WatchHistoryEntry {
   watchedAt: number;
 }
 
-const WATCH_HISTORY_KEY = 'mekongreel_watch_history';
+const WATCH_HISTORY_KEY = 'cloudvideo2026_watch_history';
 const MAX_WATCH_HISTORY_ENTRIES = 200;
 
 export function getWatchHistoryEntries(): WatchHistoryEntry[] {
@@ -964,5 +1476,395 @@ export function clearWatchHistory(): WatchHistoryEntry[] {
   }
   return [];
 }
+
+export function getCachedVideosFeed(): VideoPost[] {
+  try {
+    const raw = localStorage.getItem(FEED_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is VideoPost =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as VideoPost).id === 'string' &&
+        typeof (item as VideoPost).videoUrl === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function setCachedVideosFeed(videos: VideoPost[]): void {
+  try {
+    const compact = videos.slice(0, 120).map((v) => ({
+      ...v,
+      comments: Array.isArray(v.comments) ? v.comments.slice(0, 20) : [],
+    }));
+    localStorage.setItem(FEED_CACHE_KEY, JSON.stringify(compact));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getUserDeletedIds(): string[] {
+  try {
+    const raw = localStorage.getItem(USER_DELETED_IDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markUserDeletedId(videoId: string): void {
+  try {
+    const next = Array.from(new Set([videoId, ...getUserDeletedIds()])).slice(0, 300);
+    localStorage.setItem(USER_DELETED_IDS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export interface VideoTimestampBookmark {
+  id: string;
+  seconds: number;
+  note: string;
+  createdAt: string;
+}
+
+const TIMESTAMPS_STORAGE_KEY = 'cloudvideo2026_video_timestamps';
+const MAX_TIMESTAMPS_PER_VIDEO = 100;
+
+export function formatTimestamp(seconds: number): string {
+  const safe = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export function parseTimestampInput(input: string): number | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const num = Number(trimmed);
+    return Number.isFinite(num) && num >= 0 ? Math.floor(num) : null;
+  }
+  const parts = trimmed.split(':').map((p) => p.trim());
+  if (parts.length < 2 || parts.length > 3 || parts.some((p) => !/^\d+$/.test(p))) {
+    return null;
+  }
+  const nums = parts.map(Number);
+  if (nums.length === 2) {
+    const [m, s] = nums;
+    if (s >= 60) return null;
+    return m * 60 + s;
+  }
+  const [h, m, s] = nums;
+  if (m >= 60 || s >= 60) return null;
+  return h * 3600 + m * 60 + s;
+}
+
+function readTimestampsStore(): Record<string, VideoTimestampBookmark[]> {
+  try {
+    const raw = localStorage.getItem(TIMESTAMPS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as Record<string, VideoTimestampBookmark[]>;
+  } catch {
+    return {};
+  }
+}
+
+function writeTimestampsStore(store: Record<string, VideoTimestampBookmark[]>): void {
+  try {
+    localStorage.setItem(TIMESTAMPS_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getVideoTimestamps(videoId: string): VideoTimestampBookmark[] {
+  const store = readTimestampsStore();
+  const list = store[videoId];
+  if (!Array.isArray(list)) return [];
+  return [...list]
+    .filter(
+      (item): item is VideoTimestampBookmark =>
+        Boolean(item) &&
+        typeof item.id === 'string' &&
+        typeof item.seconds === 'number' &&
+        typeof item.note === 'string'
+    )
+    .sort((a, b) => a.seconds - b.seconds);
+}
+
+export function addVideoTimestamp(
+  videoId: string,
+  seconds: number,
+  note: string
+): VideoTimestampBookmark[] {
+  const store = readTimestampsStore();
+  const existing = getVideoTimestamps(videoId);
+  const safeSeconds = Math.max(0, Math.floor(seconds));
+  const cleanNote = note.trim().slice(0, 200) || `ចំណាំត្រង់ ${formatTimestamp(safeSeconds)}`;
+  const entry: VideoTimestampBookmark = {
+    id: generateId(),
+    seconds: safeSeconds,
+    note: cleanNote,
+    createdAt: new Date().toISOString(),
+  };
+  const next = [...existing, entry]
+    .sort((a, b) => a.seconds - b.seconds)
+    .slice(0, MAX_TIMESTAMPS_PER_VIDEO);
+  store[videoId] = next;
+  writeTimestampsStore(store);
+  return next;
+}
+
+export function removeVideoTimestamp(
+  videoId: string,
+  bookmarkId: string
+): VideoTimestampBookmark[] {
+  const store = readTimestampsStore();
+  const next = getVideoTimestamps(videoId).filter((item) => item.id !== bookmarkId);
+  if (next.length === 0) {
+    delete store[videoId];
+  } else {
+    store[videoId] = next;
+  }
+  writeTimestampsStore(store);
+  return next;
+}
+
+const vaultObjectUrlCache = new Map<string, string>();
+
+export function getVaultBlobObjectUrl(
+  key: string,
+  blob?: Blob
+): string | undefined {
+  if (!blob || blob.size === 0) return undefined;
+  const cached = vaultObjectUrlCache.get(key);
+  if (cached) return cached;
+  try {
+    const url = URL.createObjectURL(blob);
+    vaultObjectUrlCache.set(key, url);
+    return url;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function ensurePersistentStorage(): Promise<boolean> {
+  try {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.storage &&
+      typeof navigator.storage.persist === 'function'
+    ) {
+      const already = await navigator.storage.persisted?.();
+      if (already) return true;
+      return await navigator.storage.persist();
+    }
+  } catch {
+    // Ignore unsupported browsers
+  }
+  return false;
+}
+
+export async function saveVideoPostToVault(
+  video: VideoPost,
+  options?: {
+    cacheMediaBlob?: boolean;
+    markSaved?: boolean;
+  }
+): Promise<LocalVaultEntry | null> {
+  void ensurePersistentStorage();
+  const existing = await getLocalVaultEntry(video.id);
+
+  let videoBlob = existing?.videoBlob;
+  let thumbnailBlob = existing?.thumbnailBlob;
+
+  const shouldFetchVideo =
+    Boolean(options?.cacheMediaBlob) &&
+    !videoBlob &&
+    (video.sourceType !== 'link' || video.embedProvider === 'direct') &&
+    (!video.fileSize || video.fileSize <= 110 * 1024 * 1024);
+
+  if (shouldFetchVideo) {
+    const fetchCandidates =
+      video.sourceType !== 'link'
+        ? [`/api/videos/${encodeURIComponent(video.id)}/download`]
+        : [
+            `/api/media-proxy?url=${encodeURIComponent(video.videoUrl)}`,
+            video.videoUrl,
+          ];
+    for (const url of fetchCandidates) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const ctype = (res.headers.get('content-type') || '').toLowerCase();
+        if (ctype.includes('text/html')) continue;
+        const clen = Number(res.headers.get('content-length') || 0);
+        if (clen > 110 * 1024 * 1024) break;
+        const blob = await res.blob();
+        if (blob.size > 1024 && blob.size <= 110 * 1024 * 1024) {
+          videoBlob = blob;
+          break;
+        }
+      } catch {
+        // Non-fatal; metadata is still preserved
+      }
+    }
+  }
+
+  if (!thumbnailBlob && video.thumbnailUrl && video.thumbnailUrl.startsWith('/uploads/')) {
+    try {
+      const tRes = await fetch(video.thumbnailUrl);
+      if (tRes.ok) {
+        const tBlob = await tRes.blob();
+        if (tBlob.size > 128 && tBlob.size < 5 * 1024 * 1024) {
+          thumbnailBlob = tBlob;
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const entry: LocalVaultEntry = {
+    id: video.id,
+    title: video.title,
+    description: video.description || '',
+    category: video.category,
+    authorName: video.authorName || 'អ្នកបង្កើតវីដេអូ',
+    sourceType: video.sourceType,
+    videoUrl:
+      video.videoUrl && !video.videoUrl.startsWith('blob:')
+        ? video.videoUrl
+        : existing?.videoUrl || video.videoUrl,
+    embedUrl: video.embedUrl,
+    embedProvider: video.embedProvider,
+    thumbnailUrl:
+      video.thumbnailUrl && !video.thumbnailUrl.startsWith('blob:')
+        ? video.thumbnailUrl
+        : existing?.thumbnailUrl || video.thumbnailUrl,
+    durationSeconds: video.durationSeconds,
+    mimeType: videoBlob?.type || video.mimeType || existing?.mimeType,
+    fileSize: videoBlob?.size || video.fileSize || existing?.fileSize,
+    videoBlob,
+    thumbnailBlob,
+    views: video.views,
+    likes: video.likes,
+    likedBy: video.likedBy,
+    comments: video.comments,
+    savedToVault:
+      typeof options?.markSaved === 'boolean'
+        ? options.markSaved
+        : existing?.savedToVault,
+    createdAt: video.createdAt,
+    updatedAt: video.updatedAt,
+    creatorToken:
+      existing?.creatorToken ||
+      (video.isOwner ? getCreatorToken() : 'saved-vault-copy'),
+  };
+
+  await saveToLocalVault(entry);
+  return entry;
+}
+
+export function vaultEntryToVideoPost(
+  entry: LocalVaultEntry,
+  currentCreatorToken: string
+): VideoPost {
+  const localVideoUrl = getVaultBlobObjectUrl(`v:${entry.id}`, entry.videoBlob);
+  const localThumbUrl = getVaultBlobObjectUrl(
+    `t:${entry.id}`,
+    entry.thumbnailBlob
+  );
+  const resolvedVideoUrl =
+    entry.sourceType === 'link'
+      ? localVideoUrl || entry.videoUrl || ''
+      : localVideoUrl || entry.videoUrl || '';
+
+  return {
+    id: entry.id,
+    title: entry.title,
+    description: entry.description || '',
+    category: entry.category,
+    authorName: entry.authorName || 'អ្នកបង្កើតវីដេអូ',
+    sourceType: entry.sourceType,
+    videoUrl: resolvedVideoUrl,
+    embedUrl: entry.embedUrl,
+    embedProvider: entry.embedProvider,
+    thumbnailUrl: localThumbUrl || entry.thumbnailUrl,
+    mimeType: entry.mimeType,
+    fileSize: entry.fileSize,
+    durationSeconds: entry.durationSeconds,
+    views: entry.views ?? 0,
+    likes: entry.likes ?? 0,
+    likedBy: Array.isArray(entry.likedBy) ? entry.likedBy : [],
+    comments: Array.isArray(entry.comments) ? entry.comments : [],
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt || entry.createdAt,
+    isOwner: entry.creatorToken === currentCreatorToken,
+  };
+}
+
+export function exportVaultBackupJson(
+  videos: VideoPost[],
+  savedIds: string[]
+): string {
+  const payload = {
+    app: 'Cloud Video 2026',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    savedIds,
+    videos: videos.map((v) => ({
+      ...v,
+      comments: Array.isArray(v.comments) ? v.comments.slice(0, 50) : [],
+    })),
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function parseVaultBackupJson(rawText: string): {
+  videos: VideoPost[];
+  savedIds: string[];
+} | null {
+  try {
+    const parsed = JSON.parse(rawText) as {
+      videos?: unknown;
+      savedIds?: unknown;
+    };
+    if (!parsed || !Array.isArray(parsed.videos)) return null;
+    const validVideos = parsed.videos.filter(
+      (v): v is VideoPost =>
+        Boolean(v) &&
+        typeof v === 'object' &&
+        typeof (v as VideoPost).id === 'string' &&
+        typeof (v as VideoPost).title === 'string' &&
+        typeof (v as VideoPost).videoUrl === 'string'
+    );
+    const savedIds = Array.isArray(parsed.savedIds)
+      ? parsed.savedIds.filter((id): id is string => typeof id === 'string')
+      : validVideos.map((v) => v.id);
+    return { videos: validVideos, savedIds };
+  } catch {
+    return null;
+  }
+}
+
+
 
 

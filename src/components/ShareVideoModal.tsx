@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useLanguage } from '../lib/i18n';
 import {
   copyVideoShareLink,
   formatDuration,
@@ -21,11 +22,17 @@ import { useToast } from './ToastProvider';
 interface ShareVideoModalProps {
   video: VideoPost | null;
   onClose: () => void;
+  onSendToMessages?: (video: VideoPost) => void;
 }
 
-export function ShareVideoModal({ video, onClose }: ShareVideoModalProps) {
+export function ShareVideoModal({
+  video,
+  onClose,
+  onSendToMessages,
+}: ShareVideoModalProps) {
   const [copied, setCopied] = useState(false);
   const { showToast } = useToast();
+  const { t, categoryLabel } = useLanguage();
 
   useEffect(() => {
     setCopied(false);
@@ -64,13 +71,13 @@ export function ShareVideoModal({ video, onClose }: ShareVideoModalProps) {
       setCopied(true);
       showToast({
         type: 'success',
-        message: 'បានចម្លងតំណចែករំលែកវីដេអូ',
+        message: t('បានចម្លងតំណចែករំលែកវីដេអូ', 'Copied share link'),
       });
       window.setTimeout(() => setCopied(false), 2000);
     } else {
       showToast({
         type: 'error',
-        message: 'មិនអាចចម្លងតំណបានទេ',
+        message: t('មិនអាចចម្លងតំណបានទេ', 'Could not copy link'),
       });
     }
   }
@@ -80,7 +87,10 @@ export function ShareVideoModal({ video, onClose }: ShareVideoModalProps) {
     try {
       await navigator.share({
         title: video.title,
-        text: `ទស្សនាវីដេអូ "${video.title}" នៅលើ MekongReel`,
+        text: t(
+          `ទស្សនាវីដេអូ "${video.title}" នៅលើ Cloud Video 2026`,
+          `Watch "${video.title}" on Cloud Video 2026`
+        ),
         url: shareUrl,
       });
     } catch (err) {
@@ -127,7 +137,7 @@ export function ShareVideoModal({ video, onClose }: ShareVideoModalProps) {
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label={`ចែករំលែកវីដេអូ ${video.title}`}
+      aria-label={t(`ចែករំលែកវីដេអូ ${video.title}`, `Share video ${video.title}`)}
     >
       <div className="w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-[#E4E4E7] dark:border-zinc-800 shadow-2xl overflow-hidden my-auto">
         {/* Header */}
@@ -138,17 +148,20 @@ export function ShareVideoModal({ video, onClose }: ShareVideoModalProps) {
             </div>
             <div>
               <h2 className="text-base font-semibold text-[#09090B] dark:text-white">
-                ចែករំលែកវីដេអូ
+                {t('ចែករំលែកវីដេអូ', 'Share Video')}
               </h2>
               <p className="text-xs text-[#52525B] dark:text-zinc-400">
-                ផ្ញើតំណទស្សនាផ្ទាល់ទៅកាន់មិត្តភក្តិ ឬបណ្តាញសង្គម
+                {t(
+                  'ផ្ញើតំណទស្សនាផ្ទាល់ទៅកាន់មិត្តភក្តិ ឬបណ្តាញសង្គម',
+                  'Send direct watch link to friends or social apps'
+                )}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="បិទផ្ទាំងចែករំលែក"
+            aria-label={t('បិទផ្ទាំងចែករំលែក', 'Close share dialog')}
             className="w-9 h-9 rounded-lg text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center justify-center shrink-0"
           >
             <X className="w-4 h-4" />
@@ -180,10 +193,25 @@ export function ShareVideoModal({ video, onClose }: ShareVideoModalProps) {
                 {video.title}
               </p>
               <p className="text-xs text-[#52525B] dark:text-zinc-400 mt-0.5 truncate">
-                {video.authorName} · {video.category}
+                {video.authorName} · {categoryLabel(video.category)}
               </p>
             </div>
           </div>
+
+          {/* Send to Video Messages Hub */}
+          {onSendToMessages && (
+            <button
+              type="button"
+              onClick={() => {
+                onSendToMessages(video);
+                onClose();
+              }}
+              className="w-full min-h-[42px] px-4 py-2 rounded-xl border border-[#E11D48]/30 bg-rose-50/70 dark:bg-rose-950/30 text-[#E11D48] dark:text-rose-400 text-sm font-medium inline-flex items-center justify-center gap-2 hover:bg-rose-100/80 dark:hover:bg-rose-950/60 transition-colors"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>{t('ផ្ញើចូលកន្លែងសារវីដេអូ', 'Send to Video Messages')}</span>
+            </button>
+          )}
 
           {/* Native Share (Android / iOS / supported browsers) */}
           {canNativeShare && (
@@ -193,14 +221,14 @@ export function ShareVideoModal({ video, onClose }: ShareVideoModalProps) {
               className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#E11D48] text-white text-sm font-medium inline-flex items-center justify-center gap-2 hover:bg-rose-700 transition-colors"
             >
               <Share2 className="w-4 h-4" />
-              <span>ចែករំលែកតាមកម្មវិធីលើឧបករណ៍</span>
+              <span>{t('ចែករំលែកតាមកម្មវិធីលើឧបករណ៍', 'Share via device apps')}</span>
             </button>
           )}
 
           {/* Social & Messaging Platforms */}
           <div className="space-y-2">
             <p className="text-xs font-medium text-[#52525B] dark:text-zinc-400">
-              ចែករំលែកទៅកាន់៖
+              {t('ចែករំលែកទៅកាន់៖', 'Share to:')}
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {platforms.map((p) => {
@@ -233,7 +261,7 @@ export function ShareVideoModal({ video, onClose }: ShareVideoModalProps) {
               htmlFor="share-video-url-input"
               className="block text-xs font-medium text-[#52525B] dark:text-zinc-400"
             >
-              តំណចែករំលែកផ្ទាល់
+              {t('តំណចែករំលែកផ្ទាល់', 'Direct share link')}
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -256,12 +284,12 @@ export function ShareVideoModal({ video, onClose }: ShareVideoModalProps) {
                 {copied ? (
                   <>
                     <Check className="w-4 h-4" />
-                    <span>បានចម្លង</span>
+                    <span>{t('បានចម្លង', 'Copied')}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="w-4 h-4" />
-                    <span>ចម្លងតំណ</span>
+                    <span>{t('ចម្លងតំណ', 'Copy')}</span>
                   </>
                 )}
               </button>

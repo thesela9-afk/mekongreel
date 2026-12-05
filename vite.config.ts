@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
-          name: 'MekongReel — កម្មវិធីវីដេអូ និងទាញយក',
-          short_name: 'MekongReel',
+          name: 'Cloud Video 2026 — កម្មវិធីវីដេអូ និងទាញយក',
+          short_name: 'Cloud Video 2026',
           lang: 'km',
           description:
             'កម្មវិធីវេប និង Android App សាធារណៈសម្រាប់បង្ហោះ ថត រក្សាទុក និងទាញយកវីដេអូឬតំណគ្រប់ប្រភេទ។',
@@ -57,6 +57,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
@@ -65,7 +66,7 @@ export default defineConfig(() => {
               urlPattern: /\/api\/videos$/,
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'mekongreel-api-videos',
+                cacheName: 'cloudvideo2026-api-videos',
                 expiration: {
                   maxEntries: 10,
                   maxAgeSeconds: 60 * 60 * 24 * 7,
@@ -129,6 +130,18 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      target: ['es2018', 'chrome61'],
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('hls.js')) {
+              return 'hls';
+            }
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

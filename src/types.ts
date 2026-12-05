@@ -12,8 +12,15 @@ export type VideoCategory =
 export interface VideoComment {
   id: string;
   authorName: string;
+  authorAvatar?: string;
   text: string;
   createdAt: string;
+}
+
+export interface UserProfile {
+  displayName: string;
+  avatarUrl: string;
+  updatedAt?: string;
 }
 
 export interface VideoPost {
@@ -25,7 +32,7 @@ export interface VideoPost {
   sourceType: VideoSourceType;
   videoUrl: string;
   embedUrl?: string;
-  embedProvider?: 'youtube' | 'vimeo' | 'google_drive' | 'x' | 'direct';
+  embedProvider?: 'youtube' | 'vimeo' | 'google_drive' | 'x' | 'spankbang' | 'pornhub' | 'direct';
   thumbnailUrl?: string;
   mimeType?: string;
   fileSize?: number;
@@ -37,6 +44,7 @@ export interface VideoPost {
   createdAt: string;
   updatedAt: string;
   isOwner?: boolean;
+  needsFileRestore?: boolean;
 }
 
 export interface LocalVaultEntry {
@@ -45,12 +53,44 @@ export interface LocalVaultEntry {
   description: string;
   category: Exclude<VideoCategory, 'ទាំងអស់'>;
   authorName: string;
-  sourceType: 'upload' | 'record';
+  sourceType: VideoSourceType;
+  videoUrl?: string;
+  embedUrl?: string;
+  embedProvider?: 'youtube' | 'vimeo' | 'google_drive' | 'x' | 'spankbang' | 'pornhub' | 'direct';
+  thumbnailUrl?: string;
   durationSeconds?: number;
-  mimeType: string;
-  fileSize: number;
-  videoBlob: Blob;
+  mimeType?: string;
+  fileSize?: number;
+  videoBlob?: Blob;
   thumbnailBlob?: Blob;
+  views?: number;
+  likes?: number;
+  likedBy?: string[];
+  comments?: VideoPost['comments'];
+  savedToVault?: boolean;
   createdAt: string;
+  updatedAt?: string;
   creatorToken: string;
 }
+
+export interface VideoMessage {
+  id: string;
+  senderName: string;
+  senderAvatar?: string;
+  recipientName?: string;
+  text: string;
+  videoId?: string;
+  videoTitle?: string;
+  videoUrl?: string;
+  thumbnailUrl?: string;
+  embedUrl?: string;
+  embedProvider?: VideoPost['embedProvider'];
+  replyToId?: string;
+  replyToSender?: string;
+  replyToText?: string;
+  likes: number;
+  likedBy: string[];
+  isOwner?: boolean;
+  createdAt: string;
+}
+

@@ -1,6 +1,6 @@
 {
-  "name": "MekongReel — គេហទំព័របង្ហោះវីដេអូ",
-  "description": "គេហទំព័រសម្រាប់បង្ហោះ ថត និងរក្សាទុកវីដេអូដោយមិនបាត់បង់ ជាមួយការទស្សនា ចូលចិត្ត និងបញ្ចេញមតិ។",
-  "requestFramePermissions": ["camera", "microphone"],
+  "name": "Cloud Video 2026",
+  "description": "Cloud Video 2026 — គេហទំព័រ និងកម្មវិធីសម្រាប់បង្ហោះ ថត ទស្សនា និងទាញយកវីដេអូឬតំណភ្ជាប់គ្រប់ប្រភេទដោយមិនបាត់បង់។",
+  "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,12 +1,28 @@
-import { Bookmark, Download, Film, Heart, Loader2, MessageSquare, Play, Share2, Trash2 } from 'lucide-react';
+import {
+  Bookmark,
+  Check,
+  Download,
+  Film,
+  HardDriveDownload,
+  Heart,
+  Loader2,
+  Lock,
+  MessageSquare,
+  Play,
+  Share2,
+  Trash2,
+  Unlock,
+} from 'lucide-react';
 import { useState } from 'react';
 import { VideoPost } from '../types';
 import { useToast } from './ToastProvider';
+import { useLanguage } from '../lib/i18n';
 import {
   downloadVideoWithProgress,
   formatDuration,
-  formatRelativeTimeKhmer,
+  formatFileSize,
   getYoutubeThumbnail,
+  is18mhUrl,
   VideoDownloadError,
 } from '../lib/vault';
 
@@ -14,11 +30,15 @@ interface VideoCardProps {
   video: VideoPost;
   isSaved: boolean;
   isLiked: boolean;
+  isOffline?: boolean;
+  isPrivate?: boolean;
   featured?: boolean;
   watchProgress?: number;
   onOpen: (video: VideoPost) => void;
   onToggleLike: (videoId: string) => void;
   onToggleSave: (videoId: string) => void;
+  onTogglePrivate?: (videoId: string) => void;
+  onCacheOffline?: (video: VideoPost) => Promise<void> | void;
   onShare: (video: VideoPost) => void;
   onDelete: (videoId: string) => Promise<void> | void;
 }
@@ -27,23 +47,28 @@ export function VideoCard({
   video,
   isSaved,
   isLiked,
+  isOffline = false,
+  isPrivate = false,
   featured = false,
   watchProgress = 0,
   onOpen,
   onToggleLike,
   onToggleSave,
+  onTogglePrivate,
+  onCacheOffline,
   onShare,
   onDelete,
 }: VideoCardProps) {
   const [thumbError, setThumbError] = useState(false);
   const [videoPreviewError, setVideoPreviewError] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [cachingOffline, setCachingOffline] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [downloadErr, setDownloadErr] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const { showToast } = useToast();
-
+  const { t, categoryLabel, formatTime } = useLanguage();
 
   const resolvedThumbnail =
     video.thumbnailUrl ||
@@ -65,7 +90,11 @@ export function VideoCard({
             ? 'Google Drive'
             : video.embedProvider === 'x'
               ? 'X (x.com)'
-              : 'តំណវីដេអូ'
+              : video.embedProvider === 'spankbang'
+                ? 'SpankBang'
+                : video.embedProvider === 'pornhub'
+                  ? 'Pornhub'
+                  : t('តំណវីដេអូ', 'Video Link')
       : null;
 
   return (
@@ -84,13 +113,15 @@ export function VideoCard({
             onOpen(video);
           }
         }}
-        aria-label={`ចាក់វីដេអូ ${video.title}`}
+        aria-label={t(`ចាក់វីដេអូ ${video.title}`, `Play video ${video.title}`)}
         className="relative aspect-video w-full bg-zinc-950 overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48]"
       >
         {resolvedThumbnail && !thumbError ? (
           <img
             src={resolvedThumbnail}
             alt={video.title}
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setThumbError(true)}
             className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.02]"
@@ -100,7 +131,7 @@ export function VideoCard({
             src={video.videoUrl}
             muted
             playsInline
-            preload="metadata"
+            preload="none"
             onError={() => setVideoPreviewError(true)}
             className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.02]"
           />
@@ -141,7 +172,9 @@ export function VideoCard({
       <div className="p-5 flex-1 flex flex-col justify-between gap-4">
         <div>
           <div className="flex items-center flex-wrap gap-2 text-xs text-[#52525B] dark:text-zinc-400 mb-2">
-            <span className="font-medium text-zinc-700 dark:text-zinc-300">{video.category}</span>
+            <span className="font-medium text-zinc-700 dark:text-zinc-300">
+              {categoryLabel(video.category)}
+            </span>
             {providerLabel && (
               <>
                 <span aria-hidden="true">·</span>
@@ -149,14 +182,34 @@ export function VideoCard({
               </>
             )}
             <span aria-hidden="true">·</span>
-            <span>{formatRelativeTimeKhmer(video.createdAt)}</span>
+            <span>{formatTime(video.createdAt)}</span>
             <span aria-hidden="true">·</span>
-            <span className="tabular-nums">{video.views} ទស្សនា</span>
+            <span className="tabular-nums">
+              {video.views} {t('ទស្សនា', 'views')}
+            </span>
+            {video.fileSize && video.fileSize > 0 ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums">
+                  {formatFileSize(video.fileSize)}
+                </span>
+              </>
+            ) : null}
+            <span aria-hidden="true">·</span>
+            <span
+              className={
+                isOffline
+                  ? 'font-medium text-emerald-600 dark:text-emerald-400'
+                  : 'text-zinc-500 dark:text-zinc-400'
+              }
+            >
+              {isOffline ? 'Offline' : 'Online'}
+            </span>
             {clampedProgress > 0 && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums font-medium text-[#E11D48] dark:text-rose-400">
-                  បានមើល {clampedProgress}%
+                  {t(`បានមើល ${clampedProgress}%`, `${clampedProgress}% watched`)}
                 </span>
               </>
             )}
@@ -184,7 +237,7 @@ export function VideoCard({
             <button
               type="button"
               onClick={() => onToggleLike(video.id)}
-              aria-label="ចូលចិត្តវីដេអូ"
+              aria-label={t('ចូលចិត្តវីដេអូ', 'Like video')}
               className={`min-h-[38px] px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] ${
                 isLiked
                   ? 'text-[#E11D48] bg-rose-50 dark:bg-rose-950/50'
@@ -198,7 +251,7 @@ export function VideoCard({
             <button
               type="button"
               onClick={() => onOpen(video)}
-              aria-label="មើលមតិយោបល់"
+              aria-label={t('មើលមតិយោបល់', 'View comments')}
               className="min-h-[38px] px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium text-[#52525B] dark:text-zinc-400 hover:text-[#09090B] dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48]"
             >
               <MessageSquare className="w-4 h-4" />
@@ -219,26 +272,30 @@ export function VideoCard({
                     videoId: video.id,
                     sourceType: video.sourceType,
                     externalUrl: video.videoUrl,
+                    sourcePageUrl: video.videoUrl,
+                    refererUrl: is18mhUrl(video.videoUrl)
+                      ? 'https://18mh.net/'
+                      : undefined,
                     title: video.title,
                     mimeType: video.mimeType,
                     onProgress: (pct) => setDownloadProgress(pct),
                   });
                   showToast({
                     type: 'success',
-                    message: 'បានទាញយកវីដេអូដោយជោគជ័យ',
+                    message: t('បានទាញយកវីដេអូដោយជោគជ័យ', 'Video downloaded successfully'),
                   });
                 } catch (err) {
                   const msg =
                     err instanceof VideoDownloadError
                       ? err.message
-                      : 'មិនអាចទាញយកបានទេ';
+                      : t('មិនអាចទាញយកបានទេ', 'Could not download video');
                   setDownloadErr(msg);
                   showToast({ type: 'error', message: msg });
                 } finally {
                   setDownloading(false);
                 }
               }}
-              aria-label="យកវីដេអូ"
+              aria-label={t('ទាញយកវីដេអូ', 'Download video')}
               className="min-h-[38px] px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium text-[#52525B] dark:text-zinc-400 hover:text-[#09090B] dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48]"
             >
               {downloading ? (
@@ -251,7 +308,7 @@ export function VideoCard({
               ) : (
                 <>
                   <Download className="w-4 h-4" />
-                  <span>យក</span>
+                  <span>{t('យក', 'Get')}</span>
                 </>
               )}
             </button>
@@ -259,19 +316,19 @@ export function VideoCard({
             <button
               type="button"
               onClick={() => onShare(video)}
-              aria-label="ចែករំលែកវីដេអូ"
-              title="ចែករំលែកវីដេអូ"
+              aria-label={t('ចែករំលែកវីដេអូ', 'Share video')}
+              title={t('ចែករំលែកវីដេអូ', 'Share video')}
               className="min-h-[38px] px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium text-[#52525B] dark:text-zinc-400 hover:text-[#09090B] dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48]"
             >
               <Share2 className="w-4 h-4" />
-              <span className="hidden sm:inline">ចែករំលែក</span>
+              <span className="hidden sm:inline">{t('ចែករំលែក', 'Share')}</span>
             </button>
 
             <button
               type="button"
               onClick={() => onToggleSave(video.id)}
-              aria-label={isSaved ? 'ដកចេញពីបញ្ជីរក្សាទុក' : 'រក្សាទុកវីដេអូ'}
-              title={isSaved ? 'បានរក្សាទុក' : 'រក្សាទុក'}
+              aria-label={isSaved ? t('ដកចេញពីកន្លែងសេវវីដេអូ', 'Remove from saved') : t('សេវវីដេអូទុក', 'Save video')}
+              title={isSaved ? t('បានសេវវីដេអូរួចហើយ', 'Saved in vault') : t('សេវវីដេអូទុកកុំឱ្យបាត់', 'Save video permanently')}
               className={`min-h-[38px] px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] ${
                 isSaved
                   ? 'text-[#09090B] dark:text-white bg-zinc-100 dark:bg-zinc-800'
@@ -279,29 +336,81 @@ export function VideoCard({
               }`}
             >
               <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
-              <span className="hidden sm:inline">{isSaved ? 'បានរក្សាទុក' : 'រក្សាទុក'}</span>
+              <span className="hidden sm:inline">
+                {isSaved ? t('បានសេវ', 'Saved') : t('សេវវីដេអូ', 'Save')}
+              </span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setConfirmDelete((prev) => !prev)}
-              aria-label="លុបវីដេអូ"
-              title="លុបវីដេអូ"
-              className={`min-w-[38px] min-h-[38px] px-2 inline-flex items-center justify-center rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] ${
-                confirmDelete
-                  ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50'
-                  : 'text-[#52525B] dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
-              }`}
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
+            {onCacheOffline &&
+              (video.sourceType !== 'link' || video.embedProvider === 'direct') && (
+                <button
+                  type="button"
+                  disabled={cachingOffline || isOffline}
+                  onClick={async () => {
+                    if (isOffline || cachingOffline) return;
+                    setCachingOffline(true);
+                    try {
+                      await onCacheOffline(video);
+                    } finally {
+                      setCachingOffline(false);
+                    }
+                  }}
+                  aria-label={isOffline ? t('មានសម្រាប់ Offline រួចហើយ', 'Available offline') : t('រក្សាទុកមើល Offline', 'Save for offline')}
+                  title={isOffline ? t('អាចចាក់បានដោយគ្មានអ៊ីនធឺណិត (Offline)', 'Ready for offline playback') : t('រក្សាទុកមើល Offline', 'Save for offline')}
+                  className={`min-w-[38px] min-h-[38px] px-2 inline-flex items-center justify-center gap-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] ${
+                    isOffline
+                      ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40'
+                      : 'text-[#52525B] dark:text-zinc-400 hover:text-[#09090B] dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  {cachingOffline ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : isOffline ? (
+                    <Check className="w-4 h-4" />
+                  ) : (
+                    <HardDriveDownload className="w-4 h-4" />
+                  )}
+                </button>
+              )}
+
+            {onTogglePrivate && (
+              <button
+                type="button"
+                onClick={() => onTogglePrivate(video.id)}
+                aria-label={isPrivate ? t('ដកចេញពី Private Folder', 'Remove from Private Folder') : t('ដាក់ចូល Private Folder', 'Move to Private Folder')}
+                title={isPrivate ? t('ដកចេញពី Private Folder', 'Manage Private Folder') : t('ដាក់ចូល Private Folder (ចាក់សោ PIN)', 'Lock in Private Folder (PIN)')}
+                className={`min-w-[38px] min-h-[38px] px-2 inline-flex items-center justify-center rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] ${
+                  isPrivate
+                    ? 'text-[#E11D48] bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-950/70'
+                    : 'text-[#52525B] dark:text-zinc-400 hover:text-[#E11D48] hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                }`}
+              >
+                {isPrivate ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+              </button>
+            )}
+
+            {video.isOwner && (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete((prev) => !prev)}
+                aria-label={t('លុបវីដេអូ', 'Delete video')}
+                title={t('លុបវីដេអូ', 'Delete video')}
+                className={`min-w-[38px] min-h-[38px] px-2 inline-flex items-center justify-center rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] ${
+                  confirmDelete
+                    ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50'
+                    : 'text-[#52525B] dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                }`}
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 
-        {confirmDelete && (
+        {video.isOwner && confirmDelete && (
           <div className="pt-2.5 border-t border-rose-100 dark:border-rose-950/60 flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-rose-600 dark:text-rose-400">
-              លុបវីដេអូនេះមែនទេ?
+              {t('លុបវីដេអូនេះមែនទេ?', 'Delete this video?')}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -319,7 +428,7 @@ export function VideoCard({
                 className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium bg-[#E11D48] text-white hover:bg-rose-700 disabled:opacity-60 inline-flex items-center gap-1 transition-colors"
               >
                 {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{deleting ? 'កំពុងលុប...' : 'បញ្ជាក់ការលុប'}</span>
+                <span>{deleting ? t('កំពុងលុប...', 'Deleting...') : t('បញ្ជាក់ការលុប', 'Confirm Delete')}</span>
               </button>
               <button
                 type="button"
@@ -327,7 +436,7 @@ export function VideoCard({
                 onClick={() => setConfirmDelete(false)}
                 className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-60 transition-colors"
               >
-                បោះបង់
+                {t('បោះបង់', 'Cancel')}
               </button>
             </div>
           </div>
@@ -341,11 +450,11 @@ export function VideoCard({
       {/* Bottom Watch Progress Indicator */}
       <div
         role="progressbar"
-        aria-label="វឌ្ឍនភាពការទស្សនា"
+        aria-label={t('វឌ្ឍនភាពការទស្សនា', 'Watch progress')}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={clampedProgress}
-        title={`បានទស្សនា ${clampedProgress}%`}
+        title={t(`បានទស្សនា ${clampedProgress}%`, `${clampedProgress}% watched`)}
         className="h-1.5 w-full bg-zinc-200/80 dark:bg-zinc-800 overflow-hidden"
       >
         <div
